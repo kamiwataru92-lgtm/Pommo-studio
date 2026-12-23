@@ -88,3 +88,54 @@ export function finish(state, method, now) {
     session
   };
 }
+
+const AUTO_ROUNDS = 4; // 回数の決まりがない勉強法を自動で続けるときの1セット
+
+function willContinue(before, next, method) {
+  if (method.rest === null) return false;
+  // フロータイムが止め忘れの上限で終わったときは、続けない
+  if (next.phase !== "focus") return before.durationMs !== null || before.banked < limitMs(before);
+  if (method.focus === null) return false; // 終わりを決めない集中は、自分で始める
+  return before.phase === "break" && before.round < (method.rounds || AUTO_ROUNDS);
+}
+
+// 1区間を終える。autoStart なら、セットの終わりまでは次の区間をその時刻から始める
+export function finishPhase(state, method, now, autoStart) {
+  const { state: next, session } = finish(state, method, now);
+  const tooShort = state.phase === "focus" && !session;
+  if (!autoStart || tooShort) return { state: next, session };
+  if (willContinue({ ...state, banked: elapsed(state, now) }, next, method)) return { state: start(next, now), session };
+  // 1セット終わったら1回目に戻す
+  const setDone = next.phase === "focus" && method.focus !== null;
+  return { state: setDone ? { ...next, round: 1 } : next, session };
+}
+
+// 予定の時刻を過ぎた区間を順に終える。眠っていたあいだに進んだはずの分もまとめて追いつく
+export function catchUp(state, method, now, autoStart) {
+  const steps = [];
+  while (isDue(state, now)) {
+    const at = state.startedAt + limitMs(state) - state.banked;
+    const result = finishPhase(state, method, at, autoStart);
+    steps.push({ at, ended: state, next: result.state, session: result.session });
+    state = result.state;
+  }
+  return { state, steps };
+}
+
+// これから起きる区切りの一覧（通知の予約に使う）
+export function upcoming(state, method, autoStart) {
+  return catchUp(state, method, Infinity, autoStart).steps;
+}
+
+// 区切りを知らせる文。取り組む内容や科目は入れない
+export function describeStep({ ended, next }, method) {
+  const title = ended.phase === "focus" ? "集中の時間が終わりました" : "休憩が終わりました";
+  const running = next.status === "running";
+  if (ended.phase === "focus" && next.phase !== "focus") {
+    const minutes = Math.round(next.durationMs / MIN);
+    return { title, body: running ? `${minutes}分休憩です。` : `${minutes}分休みましょう。アプリで休憩を始められます。` };
+  }
+  if (running) return { title, body: `${next.round}回目の集中です。` };
+  if (method.rest === null || ended.phase === "longBreak") return { title, body: "おつかれさまでした。" };
+  return { title, body: "続けるときは、アプリで始めてください。" };
+}

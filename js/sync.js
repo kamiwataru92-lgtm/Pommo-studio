@@ -108,6 +108,7 @@ export async function startSync(hooks) {
         }
       }
     },
-    logout: () => authMod.signOut(auth)
+    logout: () => authMod.signOut(auth),
+    getIdToken: async () => (auth.currentUser ? auth.currentUser.getIdToken() : null)
   };
 }

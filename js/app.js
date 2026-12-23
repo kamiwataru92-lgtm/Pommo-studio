@@ -1,8 +1,9 @@
 import { METHODS, DEFAULT_SETTINGS, getMethod } from "./methods.js";
-import { createState, start, pause, elapsed, remaining, isDue, finish } from "./engine.js";
+import { createState, start, pause, elapsed, remaining, isDue, finishPhase, catchUp, upcoming, describeStep } from "./engine.js";
 import { KALENDER_KEYS, addSession, removeSession, mergeCloud, summarize, lastDays, localDate, shiftDate, formatMinutes, readKalender } from "./records.js";
 import { unlockSound, chime, askNotification, notify, keepAwake } from "./alerts.js";
 import { startSync } from "./sync.js";
+import { createPush, pushSupported } from "./push.js";
 
 const $ = id => document.getElementById(id);
 const KEYS = {
@@ -35,6 +36,8 @@ function save(key, value) {
 
 let settings, sessions, pending, cloudData, method, timer;
 let sync = null;
+let push = null;
+let syncReady = false; // ログインしていて、予約を送れる状態なら true
 
 function loadAll() {
   settings = { methodId: "pomodoro", autoStart: false, sound: true, notify: false, subject: "", subjects: [], ...DEFAULT_SETTINGS, ...load(KEYS.settings, {}) };
@@ -95,37 +98,54 @@ function begin() {
   render();
 }
 
-function endPhase(auto) {
-  const now = Date.now();
-  if (auto) {
-    // 別のタブが先に進めていたら、それに合わせる
-    loadTimer();
-    if (!isDue(timer, now)) return render();
+function sayRecorded(session) {
+  say(`${session.subject ? session.subject + "を" : ""}${formatMinutes(session.seconds)}、記録しました。`);
+}
+
+// 「ここで終える」「休憩をとばす」
+function endPhase() {
+  const { phase } = timer;
+  const { state, session } = finishPhase(timer, method, Date.now(), settings.autoStart);
+  if (session) {
+    record(session);
+    sayRecorded(session);
+  } else {
+    say(phase === "focus" ? "1分未満だったので、記録していません。" : "");
   }
+  setTimer(state);
+  render();
+}
 
-  // 終了予定から大きく遅れて気づいたとき（スリープ復帰など）は、次を自動では始めない
-  const late = auto && timer.durationMs !== null ? timer.banked + (now - timer.startedAt) - timer.durationMs : 0;
-  const before = timer.phase;
-  const { state, session } = finish(timer, method, now);
-  if (session) record(session);
+// 時間が来たとき。画面が消えていたあいだに過ぎた区切りも、まとめて進める
+function advance() {
+  loadTimer(); // 別のタブが先に進めていたら、それに合わせる
+  const now = Date.now();
+  const { state, steps } = catchUp(timer, method, now, settings.autoStart);
+  if (!steps.length) return render();
 
-  const tooShort = before === "focus" && !session;
-  const auto_next = settings.autoStart && !tooShort && method.rest !== null && late < 60000;
-  setTimer(auto_next ? start(state, now) : state);
-
-  if (session) say(`${session.subject ? session.subject + "を" : ""}${formatMinutes(session.seconds)}、記録しました。`);
-  else if (tooShort) say("1分未満だったので、記録していません。");
+  setTimer(state);
+  const done = steps.map(step => step.session).filter(Boolean);
+  done.forEach(record);
+  if (done.length === 1) sayRecorded(done[0]);
+  else if (done.length) say(`集中${done.length}回、合わせて${formatMinutes(done.reduce((sum, s) => sum + s.seconds, 0))}を記録しました。`);
   else say("");
 
-  if (auto) {
-    if (settings.sound) chime();
-    navigator.vibrate?.([200, 100, 200]);
-    if (settings.notify) {
-      const title = before === "focus" ? "集中の時間が終わりました" : "休憩が終わりました";
-      notify(title, method.rest === null ? "おつかれさまでした。" : `次は${phaseLabel(state.phase)}です。`);
-    }
+  const last = steps.at(-1);
+  if (settings.sound) chime();
+  navigator.vibrate?.([200, 100, 200]);
+  if (settings.notify && now - last.at < 60000) {
+    const { title, body } = describeStep(last, method);
+    notify(title, body);
   }
   render();
+}
+
+// 終了時刻の予約を、いまのタイマーに合わせる
+function updatePush() {
+  if (!push || !syncReady) return;
+  push.update(settings.notify
+    ? upcoming(timer, method, settings.autoStart).map(step => ({ at: step.at, ...describeStep(step, method) }))
+    : []);
 }
 
 // ---- 表示 ----
@@ -160,6 +180,7 @@ function render() {
   else renderTimer();
   renderTime();
   keepAwake(timer.status === "running");
+  updatePush();
 }
 
 function renderHome() {
@@ -297,7 +318,7 @@ function renderTime() {
 
 let shownDate = localDate();
 function tick() {
-  if (isDue(timer, Date.now())) endPhase(true);
+  if (isDue(timer, Date.now())) advance();
   else if (timer.status === "running") renderTime();
   if (shownDate !== localDate()) {
     shownDate = localDate();
@@ -320,7 +341,7 @@ $("toggle").addEventListener("click", () => {
 });
 $("end").addEventListener("click", () => {
   unlockSound();
-  endPhase(false);
+  endPhase();
 });
 $("resetRound").addEventListener("click", () => {
   setTimer({ ...createState(method), task: timer.task });
@@ -397,6 +418,11 @@ document.querySelectorAll("[data-toggle]").forEach(box => {
     }
     settings[key] = box.checked;
     saveSettings();
+    if (key === "notify") {
+      showPushStatus(pushStatus);
+      if (box.checked && syncReady) push?.prepare();
+    }
+    updatePush();
   });
 });
 
@@ -414,8 +440,30 @@ window.addEventListener("storage", event => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") tick();
+  if (document.visibilityState !== "visible") return;
+  tick();
+  updatePush();
 });
+window.addEventListener("online", updatePush);
+
+// ---- 画面を消していても届く通知 ----
+const PUSH_TEXT = {
+  wait: "準備しています。",
+  on: "画面を消していても届きます。",
+  login: "画面を消していても届くようにするには、下の「Googleでログイン」でログインしてください。",
+  error: "いまは予約できません。画面を消しているあいだは届かないことがあります。",
+  unsupported: "このブラウザでは、画面を消しているあいだは届きません。iPhoneでは、ホーム画面に追加したアイコンから開いてください。"
+};
+let pushStatus = "wait";
+
+function showPushStatus(status) {
+  pushStatus = status;
+  $("pushStatus").textContent = settings.notify ? PUSH_TEXT[pushSupported() ? status : "unsupported"] : "";
+}
+
+if (pushSupported()) {
+  push = createPush({ getToken: async () => (await sync?.getIdToken()) ?? null, onStatus: showPushStatus });
+}
 
 // ---- 同期 ----
 const SYNC_TEXT = {
@@ -425,7 +473,7 @@ const SYNC_TEXT = {
   loginFailed: "ログインできませんでした。もう一度試すか、SafariやChromeで開いてログインしてください。"
 };
 
-startSync({
+const starting = startSync({
   getPending: () => pending,
   getSession: id => sessions.find(s => s.id === id),
   settled(kind, id) {
@@ -450,6 +498,12 @@ startSync({
     $("syncStatus").textContent = status === "in" ? `${email || "ログイン中"}で同期しています。` : SYNC_TEXT[status];
     $("login").classList.toggle("hidden", status !== "out" && status !== "loginFailed");
     $("logout").classList.toggle("hidden", status !== "in" && status !== "error");
+    if (status === "in") signedIn();
+    if (status === "out") {
+      syncReady = false;
+      showPushStatus("login");
+    }
+    if (status === "offline") showPushStatus("error");
     if (status === "out" && Object.keys(cloudData).length) {
       cloudData = {};
       save(KEYS.cloud, cloudData);
@@ -461,9 +515,21 @@ startSync({
   sync?.push();
 });
 
+function signedIn() {
+  // ログインの知らせは startSync が戻る前に来ることがあるので、sync がそろってから始める
+  Promise.resolve().then(() => starting).then(() => {
+    syncReady = true;
+    if (settings.notify) push?.prepare();
+    updatePush();
+  });
+}
+
 $("login").addEventListener("click", () => sync?.login());
-$("logout").addEventListener("click", () => {
-  if (confirm("ログアウトしますか？\n同じブラウザのKalenderもログアウトします。記録はこの端末に残ります。")) sync?.logout();
+$("logout").addEventListener("click", async () => {
+  if (!confirm("ログアウトしますか？\n同じブラウザのKalenderもログアウトします。記録はこの端末に残ります。")) return;
+  syncReady = false;
+  await push?.update([]); // 予約した通知を取り消してから
+  sync?.logout();
 });
 
 // ---- 起動 ----

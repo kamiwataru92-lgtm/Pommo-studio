@@ -114,9 +114,11 @@
   <dialog id="settingsDialog" aria-labelledby="settingsHeading">
     <h2 id="settingsHeading">設定</h2>
     <label class="switch"><span>休憩と次の集中を自動で始める</span><input type="checkbox" data-toggle="autoStart"></label>
+    <p class="muted">画面を消していても、1セット終わるまで進みます。ポモドーロなら集中4回です。</p>
     <label class="switch"><span>終わったら音を鳴らす</span><input type="checkbox" data-toggle="sound"></label>
     <label class="switch"><span>終わったら通知を出す</span><input type="checkbox" data-toggle="notify"></label>
-    <p class="muted">スマホで画面を消したり別のアプリに移ったりすると、音や通知が遅れたり、出なかったりすることがあります。タイマー中は画面が消えないようにしています。</p>
+    <p class="muted" id="pushStatus" role="status"></p>
+    <p class="muted">音は、画面を消したり別のアプリに移ったりすると鳴らないことがあります。</p>
 
     <div class="hidden" id="ownSubjects">
       <h3>追加した科目</h3>

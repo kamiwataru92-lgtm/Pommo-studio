@@ -1,8 +1,8 @@
 // オフライン対応。つながるときは最新を、つながらないときは控えを使う。
-const CACHE = "pommo-v1";
+const CACHE = "pommo-v2";
 const FILES = [
   "./", "style.css", "manifest.webmanifest", "fonts/source-serif-4.woff2", "icons/icon.svg", "icons/icon-192.png",
-  "js/app.js", "js/methods.js", "js/engine.js", "js/records.js", "js/alerts.js", "js/sync.js", "js/firebase-config.js", "js/tick-worker.js"
+  "js/app.js", "js/methods.js", "js/engine.js", "js/records.js", "js/alerts.js", "js/sync.js", "js/push.js", "js/firebase-config.js", "js/tick-worker.js"
 ];
 const SDK = "https://www.gstatic.com/firebasejs/";
 
@@ -34,6 +34,20 @@ self.addEventListener("fetch", event => {
       fetch(request).then(r => store(request, r)).catch(async () => (await caches.match(request, { ignoreSearch: true })) || Response.error())
     );
   }
+});
+
+// サーバーからの通知（画面が消えていても届く）
+self.addEventListener("push", event => {
+  let data = {};
+  try { data = event.data.json(); } catch (error) { /* 中身がなくても、知らせることはできる */ }
+  event.waitUntil(
+    self.registration.showNotification(data.title || "Pommo studio", {
+      body: data.body || "時間になりました。",
+      tag: "pommo", // アプリが出した同じ通知とは1つにまとめる
+      renotify: true,
+      icon: "icons/icon-192.png"
+    })
+  );
 });
 
 self.addEventListener("notificationclick", event => {
