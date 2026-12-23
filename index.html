@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="ポモドーロなど、いろいろな勉強法で使える勉強タイマー">
+  <meta name="apple-mobile-web-app-title" content="Pommo studio">
+  <title>Pommo studio</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <p class="brand">Pommo studio</p>
+    <nav>
+      <a class="quiet" href="../Kalender/">Kalender</a>
+      <button type="button" class="quiet" id="openSettings">設定</button>
+    </nav>
+  </header>
+
+  <p class="notice" id="notice" role="status"></p>
+
+  <!-- 始める前 -->
+  <main id="home">
+    <h1 id="greeting"></h1>
+
+    <form class="composer" id="composer">
+      <input id="task" type="text" maxlength="100" autocomplete="off" placeholder="取り組むこと（書かなくてもOK）" aria-label="取り組むこと">
+      <div class="composer-row">
+        <select id="subject" class="pill" aria-label="科目"></select>
+        <button type="button" class="pill" id="openMethods" aria-haspopup="dialog"><span id="methodName"></span></button>
+        <button type="submit" class="primary" id="begin">始める</button>
+      </div>
+    </form>
+
+    <div class="method-note">
+      <p id="methodTiming"></p>
+      <div class="fields hidden" id="attackFields">
+        <label>制限時間 <input type="number" inputmode="numeric" data-setting="attack" min="1" max="300"> 分</label>
+      </div>
+      <div class="fields hidden" id="customFields">
+        <label>集中 <input type="number" inputmode="numeric" data-setting="focus" min="1" max="240"> 分</label>
+        <label>休憩 <input type="number" inputmode="numeric" data-setting="rest" min="1" max="240"> 分</label>
+        <label>長い休憩 <input type="number" inputmode="numeric" data-setting="long" min="1" max="240"> 分</label>
+        <label>長い休憩まで <input type="number" inputmode="numeric" data-setting="rounds" min="1" max="12"> 回</label>
+      </div>
+      <button type="button" class="link hidden" id="resetRound">1回目からやり直す</button>
+    </div>
+
+    <section class="today-plan hidden" id="plan" aria-label="Kalenderの今日の予定とやること">
+      <div class="todo-chips" id="planTodos"></div>
+      <ul class="events" id="planEvents"></ul>
+    </section>
+
+    <section class="records" aria-labelledby="recordsHeading">
+      <h2 id="recordsHeading">今日の勉強 <span id="todayTotal"></span></h2>
+      <p class="muted" id="recordsEmpty">まだ記録がありません。1分以上集中すると、ここに残ります。</p>
+      <ul class="subject-list" id="subjectList"></ul>
+      <details id="sessionDetails">
+        <summary>今日の記録を見直す</summary>
+        <ul class="session-list" id="sessionList"></ul>
+      </details>
+      <h3>直近7日</h3>
+      <ol class="week" id="week"></ol>
+    </section>
+  </main>
+
+  <!-- 集中・休憩中 -->
+  <main id="timer" class="hidden">
+    <p class="phase" id="phase"></p>
+    <div class="dial">
+      <svg viewBox="0 0 300 300" aria-hidden="true">
+        <defs>
+          <clipPath id="stone">
+            <path id="stonePath" d="M152 13 C196 9 239 29 264 67 C289 104 294 152 280 193 C265 238 229 273 184 285 C139 297 88 286 53 254 C19 223 6 176 13 131 C20 87 48 47 88 27 C108 17 130 15 152 13 Z"/>
+          </clipPath>
+        </defs>
+        <g clip-path="url(#stone)">
+          <rect class="stone-base" width="300" height="300"/>
+          <path class="stone-fill" id="level" d="M-20 4 C40 -6 90 12 150 3 C210 -6 260 10 320 2 V320 H-20 Z"/>
+        </g>
+      </svg>
+      <p class="time" id="time" role="timer"></p>
+    </div>
+    <p class="now-task" id="nowTask"></p>
+    <p class="muted" id="nowSubject"></p>
+    <div class="controls">
+      <button type="button" class="primary" id="toggle"></button>
+      <button type="button" class="secondary" id="end"></button>
+    </div>
+  </main>
+
+  <dialog id="methodDialog" aria-labelledby="methodHeading">
+    <h2 id="methodHeading">勉強法を選ぶ</h2>
+    <div id="methodList"></div>
+    <button type="button" class="secondary" data-close>閉じる</button>
+  </dialog>
+
+  <dialog id="subjectDialog" aria-labelledby="subjectHeading">
+    <form method="dialog" id="subjectForm">
+      <h2 id="subjectHeading">科目を追加</h2>
+      <input id="newSubject" type="text" maxlength="40" placeholder="例：英語" aria-label="科目名" required>
+      <div class="dialog-row">
+        <button type="button" class="secondary" data-close>キャンセル</button>
+        <button type="submit" class="primary">追加</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settingsDialog" aria-labelledby="settingsHeading">
+    <h2 id="settingsHeading">設定</h2>
+    <label class="switch"><span>休憩と次の集中を自動で始める</span><input type="checkbox" data-toggle="autoStart"></label>
+    <p class="muted">画面を消していても、1セット終わるまで進みます。ポモドーロなら集中4回です。</p>
+    <label class="switch"><span>終わったら音を鳴らす</span><input type="checkbox" data-toggle="sound"></label>
+    <label class="switch"><span>終わったら通知を出す</span><input type="checkbox" data-toggle="notify"></label>
+    <p class="muted" id="pushStatus" role="status"></p>
+    <p class="muted">音は、画面を消したり別のアプリに移ったりすると鳴らないことがあります。</p>
+
+    <div class="hidden" id="ownSubjects">
+      <h3>追加した科目</h3>
+      <ul class="session-list" id="ownSubjectList"></ul>
+    </div>
+
+    <h3>Kalenderとの連携</h3>
+    <p class="muted" id="syncStatus">準備中です。</p>
+    <button type="button" class="secondary hidden" id="login">Googleでログイン</button>
+    <button type="button" class="secondary hidden" id="logout">ログアウト</button>
+
+    <div class="dialog-row"><button type="button" class="primary" data-close>閉じる</button></div>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
